@@ -70,7 +70,7 @@ export const buildStampText = ({ version, buildTime, now } = {}) => {
 // Baked in by vue.config.js at build time; both are absent under vitest,
 // which is exactly the degraded case above.
 export const buildStamp = () => buildStampText({
-  version: process.env.VUE_APP_GIT_SHA,
+  version: process.env.VUE_APP_VERSION || process.env.VUE_APP_GIT_SHA, // the semantic version (tools/bump.mjs); the sha only if a build has none
   buildTime: process.env.VUE_APP_BUILD_TIME,
 });
 

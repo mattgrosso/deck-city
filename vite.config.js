@@ -3,6 +3,9 @@ import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { readFileSync as readPackageFile } from 'node:fs';
+// The version people see in the stamp (tools/bump.mjs moves it).
+const APP_VERSION = JSON.parse(readPackageFile(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 // The house modules under src/utils and src/components/shared are copies of
 // the hub games' (res-arcana was the source, 2026-10-29). They read
@@ -38,6 +41,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VUE_APP_')
   const define = {
     'process.env.VUE_APP_GIT_SHA': JSON.stringify(gitSha + (isDirty ? '-dirty' : '')),
+    'process.env.VUE_APP_VERSION': JSON.stringify(APP_VERSION),
     'process.env.VUE_APP_BUILD_TIME': JSON.stringify(buildTime),
     'process.env.BASE_URL': JSON.stringify('/')
   }
