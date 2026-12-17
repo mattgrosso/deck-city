@@ -79,13 +79,17 @@ Phaser Scene.
 ## Workflow
 
 - No direct pushes to `main` — all changes go through a feature branch + PR.
-  (2026-10-29: Matt is working solo on `feature/goals-facilities-adjacency`
-  for a while; commits land there directly and deploy from his machine. One
-  PR to `main` when Brian comes back in.)
-- CI (`.github/workflows/ci.yml`) runs lint + tests on every push and PR.
-- Merging to `main` triggers `.github/workflows/deploy.yml`, which builds the
-  app and deploys it to AWS (S3 + CloudFront) automatically. There is no
-  manual deploy step in the normal workflow.
+  (2026-12-17: the long-running `feature/goals-facilities-adjacency`, Matt's
+  solo TV rebuild since 2026-10-29, was merged into `main` by PR and the
+  branch deleted. `main` is the current game again; branch from it.)
+- CI (`.github/workflows/ci.yml`) runs lint + tests on every push and PR
+  (Node 22, like `.tool-versions`).
+- The live game is **deckcity.aroundtableround.com** (S3
+  `aroundtableround-deck-city`, CloudFront `EEMSOM4VGCYG5`), deployed from
+  Matt's machine with `yarn deploy` (version file, cache headers, tests).
+  Merging to `main` also runs `.github/workflows/deploy.yml`, which still
+  publishes to the July 2026 copy at d2kizozgfgromf.cloudfront.net (bucket
+  `deck-city`), not the live game.
 - Keep PRs small and focused. Don't add new dependencies without a clear
   reason — this is a two-person project and every dependency is something
   both people need to be able to reason about.

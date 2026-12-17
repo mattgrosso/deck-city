@@ -313,10 +313,10 @@ Four PRs landed so far, in order:
    cell instead of occupying it; every other building requires road frontage;
    the starter deck (`cards/starterCards.js`, 10 cards) is real content.
 
-## Not yet merged: the full game loop (feature/goals-facilities-adjacency)
+## The full game loop (built on feature/goals-facilities-adjacency, merged into main 2026-12-17)
 
 Everything the "design direction" section below used to describe as
-*agreed-but-not-built* is now built, on a feature branch, not yet in `main`.
+*agreed-but-not-built* is now built and in `main` (merged 2026-12-17).
 This is the biggest single change to the engine since the original core
 framework — worth a careful read before merging, and likely still needs a
 real playtest pass for balance (every number in it is a first-pass judgment
