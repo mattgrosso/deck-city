@@ -21,7 +21,7 @@ describe('gainStatus / consumeStatus', () => {
   it('gainStatus looks the card up in the catalog and adds it to discard', () => {
     const state = createPlayerState()
     resolveEffect({ type: 'gainStatus', card: 'crime', amount: 2 }, { state, catalog })
-    expect(state.deck.discardPile).toEqual([CRIME, CRIME])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([CRIME.id, CRIME.id])
   })
 
   it('consumeStatus resolves buildingId "self" to context.instanceId', () => {
@@ -36,7 +36,7 @@ describe('gainStatus / consumeStatus', () => {
 
     // CLINIC itself is in the discard pile too, from buildStructure()
     // returning the played card there; only CRIME is consumed.
-    expect(state.deck.discardPile).toEqual([CLINIC])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([CLINIC.id])
     expect(instance.slots.used).toBe(1)
   })
 })
@@ -61,7 +61,7 @@ describe('drawCards / discardCards', () => {
     state.hand.push(ROAD)
     resolveEffect({ type: 'discardCards' }, { state, cardIds: ['road'] })
     expect(state.hand).toEqual([])
-    expect(state.deck.discardPile).toEqual([ROAD])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([ROAD.id])
   })
 })
 
@@ -77,5 +77,54 @@ describe('expandSlots effect', () => {
 describe('resolveTrigger with the real registry', () => {
   it('is unaffected by unrelated triggers', () => {
     expect(resolveTrigger(ROAD, 'onBuild', {})).toEqual([])
+  })
+})
+
+describe('gainStatusPerAdjacent', () => {
+  const RESIDENTIAL_TAGGED = { id: 'residential-tagged', type: 'building', tags: ['residential'], stats: {} }
+
+  it('grants one status card per adjacent instance matching the target tag', () => {
+    const state = createPlayerState()
+    const park = buildStructure(state, { id: 'park', type: 'building', stats: {} }, { position: { x: 2, y: 2 } })
+    buildStructure(state, RESIDENTIAL_TAGGED, { position: { x: 2, y: 1 } })
+    buildStructure(state, RESIDENTIAL_TAGGED, { position: { x: 3, y: 2 } })
+    buildStructure(state, { id: 'commercial', type: 'building', tags: ['commercial'], stats: {} }, { position: { x: 1, y: 2 } })
+
+    const count = resolveEffect(
+      { type: 'gainStatusPerAdjacent', card: 'crime', targetTag: 'residential' },
+      { state, catalog, instanceId: park.instanceId }
+    )
+
+    expect(count).toBe(2)
+    expect(state.deck.discardPile.filter(card => card.id === 'crime')).toHaveLength(2)
+  })
+
+  it('grants nothing when no neighbor matches', () => {
+    const state = createPlayerState()
+    const park = buildStructure(state, { id: 'park', type: 'building', stats: {} }, { position: { x: 2, y: 2 } })
+
+    const count = resolveEffect(
+      { type: 'gainStatusPerAdjacent', card: 'crime', targetTag: 'residential' },
+      { state, catalog, instanceId: park.instanceId }
+    )
+
+    expect(count).toBe(0)
+    expect(state.deck.discardPile.filter(card => card.id === 'crime')).toHaveLength(0)
+  })
+})
+
+describe('headOffDisaster effect', () => {
+  it('freezes the disaster timer', () => {
+    const state = createPlayerState()
+    resolveEffect({ type: 'headOffDisaster' }, { state })
+    expect(state.disasterTimer.headedOff).toBe(true)
+  })
+})
+
+describe('raiseTreasuryRolloverCap effect', () => {
+  it('raises the cap', () => {
+    const state = createPlayerState()
+    resolveEffect({ type: 'raiseTreasuryRolloverCap', amount: 10 }, { state })
+    expect(state.treasuryRolloverCap).toBe(10)
   })
 })

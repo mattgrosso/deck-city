@@ -17,7 +17,13 @@ import {
   addGoal,
   completeGoal,
   tickDisasterTimer,
-  resetDisasterTimer
+  resetDisasterTimer,
+  getAdjacentInstances,
+  headOffDisaster,
+  raiseTreasuryRolloverCap,
+  seedStructure,
+  instanceStats,
+  previewPlacement
 } from './playerState'
 
 const BUILDING = { id: 'residential', type: 'building', name: 'Residential', stats: { population: 2, revenue: 1 } }
@@ -46,7 +52,7 @@ describe('status cards', () => {
   it('addStatusCard pushes copies into the discard pile', () => {
     const state = createPlayerState()
     addStatusCard(state, CRIME, 2)
-    expect(state.deck.discardPile).toEqual([CRIME, CRIME])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([CRIME.id, CRIME.id])
   })
 
   it('removeStatusCard removes from discard, then draw, then hand', () => {
@@ -74,7 +80,7 @@ describe('status cards', () => {
     expect(instance.slots.used).toBe(2)
     // CONSUMER itself is in the discard pile too, from buildStructure()
     // returning the played card there; only CRIME copies are consumed.
-    expect(state.deck.discardPile).toEqual([CONSUMER, CRIME])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([CONSUMER.id, CRIME.id])
   })
 
   it('removeStatusCard with requiresSlot on an unknown instance removes nothing', () => {
@@ -82,7 +88,7 @@ describe('status cards', () => {
     state.deck.discardPile.push(CRIME)
     const removed = removeStatusCard(state, 'crime', 1, { requiresSlot: true, buildingId: 'no-such-instance' })
     expect(removed).toBe(0)
-    expect(state.deck.discardPile).toEqual([CRIME])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([CRIME.id])
   })
 })
 
@@ -113,7 +119,7 @@ describe('buildStructure', () => {
 
     expect(state.builtStructures).toEqual([instance])
     expect(instance.card).toBe(BUILDING)
-    expect(state.deck.discardPile).toEqual([BUILDING])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([BUILDING.id])
   })
 
   it('sets up slots for consumer buildings', () => {
@@ -142,14 +148,15 @@ describe('buildStructure', () => {
 describe('placeRoad', () => {
   const ROAD = { id: 'road', type: 'building', name: 'Road', placesRoad: true }
 
-  it('roads the target cell without occupying it, and returns the card to discard', () => {
+  it('roads one edge without occupying a cell, and returns the card to discard', () => {
     const state = createPlayerState()
-    placeRoad(state, ROAD, { position: { x: 0, y: 0 } })
+    placeRoad(state, ROAD, { edge: 'h:0,0' })
 
     expect(isCellEmpty(state.cityGrid, 0, 0)).toBe(true)
     expect(isBuildable(state.cityGrid, 0, 0)).toBe(true)
+    expect(isBuildable(state.cityGrid, 1, 0)).toBe(false)
     expect(state.builtStructures).toEqual([])
-    expect(state.deck.discardPile).toEqual([ROAD])
+    expect(state.deck.discardPile.map(c => c.id)).toEqual([ROAD.id])
   })
 
   it('resolves onBuild effects, same as buildStructure', () => {
@@ -158,7 +165,7 @@ describe('placeRoad', () => {
     const roadWithEffect = { ...ROAD, effects: { onBuild: [{ type: 'test.onRoadBuild' }] } }
     const state = createPlayerState()
 
-    placeRoad(state, roadWithEffect, { position: { x: 1, y: 1 } })
+    placeRoad(state, roadWithEffect, { edge: 'v:1,1' })
 
     expect(calls).toEqual(['called'])
   })
@@ -167,8 +174,8 @@ describe('placeRoad', () => {
 describe('createPlayerState starting roads', () => {
   it('seeds a starting road patch so some cells are buildable turn one', () => {
     const state = createPlayerState()
-    expect(isBuildable(state.cityGrid, 2, 1)).toBe(true)
-    expect(isBuildable(state.cityGrid, 3, 1)).toBe(true)
+    expect(isBuildable(state.cityGrid, 5, 3)).toBe(true)
+    expect(isBuildable(state.cityGrid, 6, 3)).toBe(true)
   })
 })
 
@@ -215,6 +222,78 @@ describe('goals', () => {
   })
 })
 
+describe('getAdjacentInstances', () => {
+  it('returns only the orthogonal neighbors that are actually built', () => {
+    const state = createPlayerState()
+    const center = buildStructure(state, BUILDING, { position: { x: 2, y: 2 } })
+    const north = buildStructure(state, BUILDING, { position: { x: 2, y: 1 } })
+    const east = buildStructure(state, BUILDING, { position: { x: 3, y: 2 } })
+    // (2,3) south and (1,2) west are left empty.
+
+    const neighbors = getAdjacentInstances(state, center.instanceId)
+
+    expect(neighbors).toHaveLength(2)
+    expect(neighbors).toEqual(expect.arrayContaining([north, east]))
+  })
+
+  it('returns an empty array for an instance with no position', () => {
+    const state = createPlayerState()
+    const instance = buildStructure(state, BUILDING) // no context.position
+    expect(getAdjacentInstances(state, instance.instanceId)).toEqual([])
+  })
+})
+
+describe('calcStatTotal adjacency bonuses', () => {
+  const PARK = {
+    id: 'park', type: 'building', name: 'Park', stats: {},
+    adjacency: { statBonus: [{ stat: 'revenue', amount: 1, targetTag: 'residential' }] }
+  }
+  const RESIDENTIAL_TAGGED = { id: 'residential', type: 'building', name: 'Residential', tags: ['residential'], stats: { revenue: 1 } }
+
+  it("adds a neighbor's bonus per matching adjacent tag, on top of base stats", () => {
+    const state = createPlayerState()
+    buildStructure(state, PARK, { position: { x: 2, y: 2 } })
+    buildStructure(state, RESIDENTIAL_TAGGED, { position: { x: 2, y: 1 } }) // north of Park
+    buildStructure(state, RESIDENTIAL_TAGGED, { position: { x: 3, y: 2 } }) // east of Park
+
+    // base: 1 + 1 = 2, plus Park's +1 to each of its 2 adjacent Residential = +2
+    expect(calcStatTotal(state, 'revenue')).toBe(4)
+  })
+
+  it('grants nothing when no qualifying neighbor is adjacent', () => {
+    const state = createPlayerState()
+    buildStructure(state, PARK, { position: { x: 2, y: 2 } })
+    buildStructure(state, RESIDENTIAL_TAGGED, { position: { x: 0, y: 0 } }) // not adjacent
+
+    expect(calcStatTotal(state, 'revenue')).toBe(1) // just the Residential's own base stat
+  })
+})
+
+describe('treasury rollover cap', () => {
+  it('raiseTreasuryRolloverCap sets the cap', () => {
+    const state = createPlayerState()
+    raiseTreasuryRolloverCap(state, 10)
+    expect(state.treasuryRolloverCap).toBe(10)
+  })
+
+  it('never lowers an already-higher cap', () => {
+    const state = createPlayerState()
+    raiseTreasuryRolloverCap(state, 10)
+    raiseTreasuryRolloverCap(state, 3)
+    expect(state.treasuryRolloverCap).toBe(10)
+  })
+})
+
+describe('headOffDisaster', () => {
+  it('permanently freezes the disaster timer', () => {
+    const state = createPlayerState()
+    headOffDisaster(state)
+    expect(state.disasterTimer.headedOff).toBe(true)
+    expect(tickDisasterTimer(state)).toBe(false)
+    expect(state.disasterTimer.turnsUntilDeadline).toBe(4) // untouched, not just reset
+  })
+})
+
 describe('disaster timer', () => {
   it('ticks down and reports reaching the deadline', () => {
     const state = createPlayerState()
@@ -236,6 +315,37 @@ describe('disaster timer', () => {
     state.disasterTimer.turnsUntilDeadline = 0
     state.disasterTimer.headedOff = true
     resetDisasterTimer(state)
-    expect(state.disasterTimer).toEqual({ turnsUntilDeadline: 4, headedOff: false })
+    expect(state.disasterTimer).toMatchObject({ turnsUntilDeadline: 4, headedOff: false })
+  })
+})
+
+describe('instanceStats / previewPlacement', () => {
+  const HOUSE = { id: 'h', type: 'building', name: 'House', tags: ['residential'], stats: { population: 2 }, adjacency: { statBonus: [{ stat: 'population', amount: 1, targetTag: 'residential' }, { stat: 'population', amount: -1, targetTag: 'industrial' }] } }
+  const FACTORY = { id: 'f', type: 'building', name: 'Factory', tags: ['industrial'], stats: { jobs: 3 } }
+
+  it('counts neighbours into a building, never below zero', () => {
+    const state = createPlayerState()
+    const a = seedStructure(state, HOUSE, { x: 0, y: 0 })
+    seedStructure(state, HOUSE, { x: 1, y: 0 })
+    expect(instanceStats(state, a).total.population).toBe(3)
+    seedStructure(state, FACTORY, { x: 0, y: 1 })
+    expect(instanceStats(state, a).total.population).toBe(2)
+    const lonely = seedStructure(state, { ...HOUSE, stats: { population: 0 } }, { x: 5, y: 5 })
+    seedStructure(state, FACTORY, { x: 5, y: 6 })
+    expect(instanceStats(state, lonely).total.population).toBe(0)
+    expect(calcStatTotal(state, 'population')).toBe(5) // first house 2+1-1, second 2+1, lonely house 0
+  })
+
+  it('previews a placement without changing the city', () => {
+    const state = createPlayerState()
+    seedStructure(state, HOUSE, { x: 0, y: 0 })
+    const before = calcStatTotal(state, 'population')
+    const p = previewPlacement(state, HOUSE, { x: 1, y: 0 })
+    expect(p.own.population).toBe(3)
+    expect(p.neighbours).toEqual([{ instanceId: expect.any(String), position: { x: 0, y: 0 }, name: 'House', delta: { population: 1 } }])
+    expect(p.delta.population).toBe(4)
+    expect(calcStatTotal(state, 'population')).toBe(before)
+    expect(state.builtStructures).toHaveLength(1)
+    expect(state.cityGrid.cells[1]).toBeNull()
   })
 })

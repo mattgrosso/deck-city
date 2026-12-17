@@ -11,7 +11,11 @@ import {
   hasRoadFrontage,
   isBuildable,
   listRoadEdges,
-  seedStartingRoads
+  seedStartingRoads,
+  addRoadEdge,
+  listAllEdges,
+  isEdgeConnected,
+  listConnectedEdges
 } from './cityGrid'
 
 describe('createCityGrid', () => {
@@ -25,8 +29,8 @@ describe('createCityGrid', () => {
 
   it('defaults to DEFAULT_CITY_GRID_SIZE', () => {
     const grid = createCityGrid()
-    expect(grid.width).toBe(6)
-    expect(grid.height).toBe(4)
+    expect(grid.width).toBe(12)
+    expect(grid.height).toBe(8)
   })
 })
 
@@ -147,19 +151,59 @@ describe('listRoadEdges', () => {
 })
 
 describe('seedStartingRoads', () => {
-  it('roads the default starting cells and their neighbors', () => {
+  it('lays a short street through the middle, with frontage on both sides', () => {
     const grid = createCityGrid()
     seedStartingRoads(grid)
-    expect(isBuildable(grid, 2, 1)).toBe(true)
-    expect(isBuildable(grid, 3, 1)).toBe(true)
-    expect(isBuildable(grid, 1, 1)).toBe(true) // left neighbor
-    expect(isBuildable(grid, 4, 1)).toBe(true) // right neighbor
+    expect(isBuildable(grid, 5, 3)).toBe(true)
+    expect(isBuildable(grid, 6, 3)).toBe(true)
+    expect(isBuildable(grid, 5, 4)).toBe(true)
+    expect(isBuildable(grid, 6, 4)).toBe(true)
+    expect(isBuildable(grid, 4, 3)).toBe(false)
+    expect(isBuildable(grid, 7, 3)).toBe(false)
   })
 
-  it('accepts a custom list of cells', () => {
+  it('accepts a custom list of edges', () => {
     const grid = createCityGrid({ width: 3, height: 3 })
-    seedStartingRoads(grid, [{ x: 0, y: 0 }])
+    seedStartingRoads(grid, ['h:0,0'])
     expect(isBuildable(grid, 0, 0)).toBe(true)
     expect(isBuildable(grid, 2, 2)).toBe(false)
+  })
+})
+
+describe('addRoadEdge / listAllEdges', () => {
+  it('roads one edge, refuses an edge off the grid or already roaded', () => {
+    const grid = createCityGrid({ width: 2, height: 2 })
+    addRoadEdge(grid, 'v:1,0')
+    expect(isBuildable(grid, 0, 0)).toBe(true)
+    expect(isBuildable(grid, 1, 0)).toBe(true)
+    expect(isBuildable(grid, 0, 1)).toBe(false)
+    expect(() => addRoadEdge(grid, 'v:1,0')).toThrow(/already/)
+    expect(() => addRoadEdge(grid, 'h:5,0')).toThrow(/off the grid/)
+    expect(() => addRoadEdge(grid, 'v:0,2')).toThrow(/off the grid/)
+  })
+
+  it('lists every edge: (w)(h+1) horizontal and (w+1)(h) vertical', () => {
+    const grid = createCityGrid({ width: 2, height: 3 })
+    const all = listAllEdges(grid)
+    expect(all.length).toBe(2 * 4 + 3 * 3)
+    addRoadEdge(grid, 'h:0,0')
+    expect(listAllEdges(grid).find(e => e.key === 'h:0,0').roaded).toBe(true)
+  })
+})
+
+describe('isEdgeConnected / listConnectedEdges', () => {
+  it('a new street must touch the network; the first street of an empty city may go anywhere', () => {
+    const grid = createCityGrid({ width: 4, height: 3 })
+    expect(isEdgeConnected(grid, 'h:0,0')).toBe(true)
+    addRoadEdge(grid, 'h:1,1')
+    expect(isEdgeConnected(grid, 'h:2,1')).toBe(true) // shares node (2,1)
+    expect(isEdgeConnected(grid, 'v:2,1')).toBe(true) // hangs off node (2,1)
+    expect(isEdgeConnected(grid, 'h:3,0')).toBe(false)
+    expect(isEdgeConnected(grid, 'h:3,0', ['h:3,1'])).toBe(false)
+    expect(isEdgeConnected(grid, 'h:3,1', ['h:2,1'])).toBe(true) // through an edge laid in the same play
+    const open = listConnectedEdges(grid).map(e => e.key)
+    expect(open).toContain('h:2,1')
+    expect(open).not.toContain('h:1,1')
+    expect(open).not.toContain('h:3,0')
   })
 })

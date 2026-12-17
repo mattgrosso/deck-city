@@ -6,7 +6,8 @@
 // "road frontage" is having a road on any of its 4 bordering edges, which
 // is what makes it buildable (see isBuildable / hasRoadFrontage below).
 
-export const DEFAULT_CITY_GRID_SIZE = { width: 6, height: 4 }
+// 12×8 (was 6×4; Matt filled it in nine turns: "I should be able to expand much further").
+export const DEFAULT_CITY_GRID_SIZE = { width: 12, height: 8 }
 
 /**
  * @param {Object} [options]
@@ -14,7 +15,25 @@ export const DEFAULT_CITY_GRID_SIZE = { width: 6, height: 4 }
  * @param {number} [options.height]
  */
 export function createCityGrid ({ width, height } = DEFAULT_CITY_GRID_SIZE) {
-  return { width, height, cells: Array(width * height).fill(null), roads: new Set() }
+  // `limits` is the part of the grid the city may use right now - the run
+  // widens it each era (turn/run.js). Defaults to the whole grid.
+  // `terrain` is per cell: null for grass, 'water' (state/terrain.js lays it).
+  return { width, height, cells: Array(width * height).fill(null), terrain: Array(width * height).fill(null), roads: new Set(), limits: { x0: 0, y0: 0, x1: width, y1: height } }
+}
+
+/** Is a cell inside the current city limits? */
+export function isInLimits (grid, x, y) {
+  const l = grid.limits ?? { x0: 0, y0: 0, x1: grid.width, y1: grid.height }
+  return x >= l.x0 && x < l.x1 && y >= l.y0 && y < l.y1
+}
+
+/** Is an edge inside the current city limits (on or within the boundary)? */
+export function isEdgeInLimits (grid, key) {
+  const l = grid.limits ?? { x0: 0, y0: 0, x1: grid.width, y1: grid.height }
+  const { kind, x, y } = parseEdgeKey(key)
+  return kind === 'h'
+    ? x >= l.x0 && x < l.x1 && y >= l.y0 && y <= l.y1
+    : x >= l.x0 && x <= l.x1 && y >= l.y0 && y < l.y1
 }
 
 function indexOf (grid, x, y) {
@@ -25,8 +44,9 @@ export function isInBounds (grid, x, y) {
   return x >= 0 && x < grid.width && y >= 0 && y < grid.height
 }
 
+/** Free land: in bounds, nothing built, not water. */
 export function isCellEmpty (grid, x, y) {
-  return isInBounds(grid, x, y) && grid.cells[indexOf(grid, x, y)] === null
+  return isInBounds(grid, x, y) && grid.cells[indexOf(grid, x, y)] === null && grid.terrain?.[indexOf(grid, x, y)] !== 'water'
 }
 
 /**
@@ -97,7 +117,7 @@ export function hasRoadFrontage (grid, x, y) {
 
 /** @returns {boolean} true if the cell is in bounds and has road frontage */
 export function isBuildable (grid, x, y) {
-  return isInBounds(grid, x, y) && hasRoadFrontage(grid, x, y)
+  return isInBounds(grid, x, y) && isInLimits(grid, x, y) && hasRoadFrontage(grid, x, y)
 }
 
 /**
@@ -112,13 +132,96 @@ export function listRoadEdges (grid) {
   })
 }
 
-/** Two adjacent squares, roaded on every side, so a new game has somewhere legal to build. */
-export const DEFAULT_STARTING_ROAD_CELLS = [{ x: 2, y: 1 }, { x: 3, y: 1 }]
+/**
+ * A single edge key from its parts. 'h' edges run along x on the boundary
+ * above row y (y in 0..height); 'v' edges run along y on the boundary left
+ * of column x (x in 0..width).
+ */
+export function edgeKey (kind, x, y) {
+  return `${kind}:${x},${y}`
+}
+
+/** @returns {{kind: 'h'|'v', x: number, y: number}} the parts of an edge key */
+export function parseEdgeKey (key) {
+  const [kind, coords] = key.split(':')
+  const [x, y] = coords.split(',').map(Number)
+  return { kind, x, y }
+}
+
+/** Is this edge on the grid at all? */
+export function isEdgeInBounds (grid, key) {
+  const { kind, x, y } = parseEdgeKey(key)
+  if (kind === 'h') return x >= 0 && x < grid.width && y >= 0 && y <= grid.height
+  if (kind === 'v') return x >= 0 && x <= grid.width && y >= 0 && y < grid.height
+  return false
+}
+
+/**
+ * Paints ONE edge as roaded - a Road card is a segment between two
+ * spaces, not a ring round one (Matt, 2026-10-29: "I don't like that the
+ * roads wrap an entire square... I would rather have them be individual
+ * segments"). Throws for an edge off the grid or one already roaded.
+ */
+export function addRoadEdge (grid, key) {
+  if (!isEdgeInBounds(grid, key)) throw new Error(`Edge ${key} is off the grid`)
+  if (grid.roads.has(key)) throw new Error(`Edge ${key} already has a road`)
+  grid.roads.add(key)
+}
+
+/** Every edge on the grid, roaded or not, for a UI that aims at them. */
+export function listAllEdges (grid) {
+  const out = []
+  for (let y = 0; y <= grid.height; y++) for (let x = 0; x < grid.width; x++) out.push({ key: edgeKey('h', x, y), kind: 'h', x, y, roaded: grid.roads.has(edgeKey('h', x, y)) })
+  for (let y = 0; y < grid.height; y++) for (let x = 0; x <= grid.width; x++) out.push({ key: edgeKey('v', x, y), kind: 'v', x, y, roaded: grid.roads.has(edgeKey('v', x, y)) })
+  return out
+}
+
+/** A short street through the middle, so a new game has somewhere legal to build. */
+export const DEFAULT_STARTING_ROAD_EDGES = ['h:5,4', 'h:6,4']
+/** The cells that street gives frontage to (either side of it). */
+export const DEFAULT_STARTING_ROAD_CELLS = [{ x: 5, y: 3 }, { x: 6, y: 3 }, { x: 5, y: 4 }, { x: 6, y: 4 }]
+
+/** The two corner nodes an edge runs between. */
+export function edgeNodes (key) {
+  const { kind, x, y } = parseEdgeKey(key)
+  return kind === 'h' ? [[x, y], [x + 1, y]] : [[x, y], [x, y + 1]]
+}
+
+/**
+ * Does this edge touch the existing street network? A new street has to
+ * start from one that is already there (Matt: "it's dumb that I can build
+ * a road not attached to any other roads"). `extra` are edges being laid
+ * in the same play, which count as already there.
+ */
+export function isEdgeConnected (grid, key, extra = []) {
+  const have = new Set([...grid.roads, ...extra])
+  if (have.size === 0) return true // the very first street of a city may go anywhere
+  const touches = new Set(edgeNodes(key).map(([x, y]) => `${x},${y}`))
+  for (const other of have) {
+    if (other === key) continue
+    if (edgeNodes(other).some(([x, y]) => touches.has(`${x},${y}`))) return true
+  }
+  return false
+}
+
+/** Does this edge run between two cells of one (multi-tile) building? No street may go there. */
+export function isEdgeInsideBuilding (grid, key) {
+  const { kind, x, y } = parseEdgeKey(key)
+  const [a, b] = kind === 'h' ? [[x, y - 1], [x, y]] : [[x - 1, y], [x, y]]
+  const ia = instanceAt(grid, a[0], a[1])
+  return !!ia && ia === instanceAt(grid, b[0], b[1])
+}
+
+/** Every unroaded edge a new street may go on right now. */
+export function listConnectedEdges (grid, extra = []) {
+  const laid = new Set(extra)
+  return listAllEdges(grid).filter(e => !e.roaded && !laid.has(e.key) && isEdgeInLimits(grid, e.key) && !isEdgeInsideBuilding(grid, e.key) && isEdgeConnected(grid, e.key, extra))
+}
 
 /**
  * @param {Object} grid
- * @param {{x: number, y: number}[]} [cells]
+ * @param {string[]} [edges] - edge keys
  */
-export function seedStartingRoads (grid, cells = DEFAULT_STARTING_ROAD_CELLS) {
-  cells.forEach(({ x, y }) => addRoadsAroundCell(grid, x, y))
+export function seedStartingRoads (grid, edges = DEFAULT_STARTING_ROAD_EDGES) {
+  edges.forEach(key => grid.roads.add(key))
 }
